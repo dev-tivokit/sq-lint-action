@@ -1,0 +1,75 @@
+name: "Security Questionnaire Answer Lint"
+description: "Lint vendor security questionnaire answers (CSV or JSON) for vague claims, missing evidence artifacts, undated certification claims, and copy-paste duplicates. Fails the job when any error-level finding is present."
+author: "TivoKit"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Path to the answers file (CSV with question,answer columns, or a JSON array of {id, question, answer})."
+    required: false
+    default: "answers.csv"
+  min-words:
+    description: "Minimum word count before an answer is treated as a stub."
+    required: false
+    default: "18"
+  warn-only:
+    description: "When true, report findings but never fail the job."
+    required: false
+    default: "false"
+  sq-lint-ref:
+    description: "Commit SHA of dev-tivokit/sq-lint to run. Pinned by default; override only deliberately."
+    required: false
+    default: "9d447310e46c6f548b7c48e074a9a41b21ae788a"
+
+outputs:
+  errors:
+    description: "Number of error-level findings."
+    value: ${{ steps.lint.outputs.errors }}
+  warnings:
+    description: "Number of warning-level findings."
+    value: ${{ steps.lint.outputs.warnings }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: lint
+      shell: bash
+      run: |
+        set -euo pipefail
+        ref="${{ inputs.sq-lint-ref }}"
+        dir="${RUNNER_TEMP}/sq-lint-src"
+        mkdir -p "$dir"
+        ok=0
+        if curl -fsSL --retry 3 --retry-delay 2 "https://codeload.github.com/dev-tivokit/sq-lint/tar.gz/${ref}" -o "${RUNNER_TEMP}/sq-lint.tar.gz"; then
+          tar -xzf "${RUNNER_TEMP}/sq-lint.tar.gz" -C "$dir" --strip-components=1 && ok=1
+        fi
+        if [ "$ok" -ne 1 ]; then
+          curl -fsSL --retry 3 -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/dev-tivokit/sq-lint/contents/sq-lint.mjs?ref=${ref}" \
+            -o "${RUNNER_TEMP}/sq-lint.mjs"
+        else
+          cp "${dir}/sq-lint.mjs" "${RUNNER_TEMP}/sq-lint.mjs"
+        fi
+        linter="${RUNNER_TEMP}/sq-lint.mjs"
+
+        set +e
+        node "$linter" "${{ inputs.path }}" --min-words "${{ inputs.min-words }}" --json > sq-lint-report.json
+        code=$?
+        set -e
+
+        errors=$(node -e "const r=JSON.parse(require('fs').readFileSync('sq-lint-report.json','utf8'));console.log(r.errors)")
+        warnings=$(node -e "const r=JSON.parse(require('fs').readFileSync('sq-lint-report.json','utf8'));console.log(r.warnings)")
+        {
+          echo "errors=${errors}"
+          echo "warnings=${warnings}"
+        } >> "$GITHUB_OUTPUT"
+
+        node "$linter" "${{ inputs.path }}" --min-words "${{ inputs.min-words }}" || true
+        echo "sq-lint: ${errors} error(s), ${warnings} warning(s) in ${{ inputs.path }}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+        if [ "${{ inputs.warn-only }}" = "true" ]; then
+          exit 0
+        fi
+        exit "$code"
