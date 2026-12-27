@@ -1,0 +1,16 @@
+name: lint-answers
+
+on:
+  pull_request:
+    paths:
+      - "answers.csv"
+
+jobs:
+  sq-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dev-tivokit/sq-lint-action@v1
+        with:
+          path: answers.csv
+          min-words: "18"
